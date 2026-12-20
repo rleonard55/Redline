@@ -140,11 +140,20 @@ try
     {
         using var cts = new CancellationTokenSource();
         int publications = 0;
-        var task = Task.Run(() => a.Run(S("Test. ", 6), new() { Writing = new() { Spelling = false } }, [], [], [], (_, _) => publications++, false, cts.Token));
+        // Use the packaged worker so a clean profile and a profile with a downloaded model test the same cache.
+        var rulesOnly = new Preferences { Writing = new() { Spelling = false, Grammar = true, AiGrammar = false } };
+        var task = Task.Run(() => a.Run(S("Test. ", 6), rulesOnly, [], [], [], (_, _) => publications++, false, cts.Token));
         await Task.Delay(40); cts.Cancel();
         try { await task; } catch (OperationCanceledException) { }
         Test(publications == 0, "cancel during debounce");
-        for (int i = 0; i < 75; i++) await a.Run(S($"A test {i}.", 4), new() { Writing = new() { Spelling = false } }, [], [], [], (_, _) => { }, true, default);
+        for (int i = 0; i < 75; i++)
+        {
+            await a.Run(S($"A test {i}.", 4), rulesOnly, [], [], [], (_, warning) =>
+            {
+                if (warning.Length > 0) throw new InvalidOperationException(warning);
+            }, true, default);
+            if (a.Cached != Math.Min(i + 1, 64)) throw new InvalidOperationException($"Unexpected cache size after {i + 1} sentences");
+        }
         Test(a.Cached == 64, "bounded sentence cache");
         a.Clear(); Test(a.Cached == 0, "focus clear");
     }
