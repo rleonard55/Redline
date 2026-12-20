@@ -5,10 +5,6 @@ $root=(Get-Location).Path
 $dir=Join-Path $root 'artifacts'
 [void](New-Item -ItemType Directory -Force $dir)
 $cache=if($env:NUGET_PACKAGES){$env:NUGET_PACKAGES}else{Join-Path $HOME '.nuget/packages'}
-if(!$Crt){
-    $Crt=Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT' -Directory|Sort-Object FullName -Descending|Select-Object -First 1 -ExpandProperty FullName
-}
-if(!$Crt){throw 'Specify the Visual Studio x64 CRT redistributable directory.'}
 $extra=@()
 if($Source){$extra+=("-p:RestoreSources="+$Source)}
 function Confirm-Result {if($LASTEXITCODE){throw "Tool failed ($LASTEXITCODE)"}}
@@ -31,9 +27,7 @@ Reset-Staging $publish
 dotnet publish Redline/Redline.csproj -c Release --self-contained true -r win-x64 -p:RestoreLockedMode=true -p:DebugType=none -o $publish @extra
 Confirm-Result
 Get-ChildItem $publish -Filter '*.lib' | Remove-Item -Force
-foreach($name in 'msvcp140.dll','msvcp140_1.dll','vcruntime140.dll','vcruntime140_1.dll'){
-    Copy-Item -LiteralPath (Join-Path $Crt $name) -Destination $publish
-}
+& "$PSScriptRoot/Copy-Runtime.ps1" -Destination $publish -Crt $Crt
 $notices=Join-Path $publish 'THIRD-PARTY-NOTICES.txt'
 "Redline 2.0 includes Harper 2.11.0, Microsoft ONNX Runtime 1.24.4, Microsoft Visual C++ Redistributable and .NET 10. The optional OGrammar model is provided with its own Apache 2.0 LICENSE and NOTICE."|Set-Content $notices -Encoding utf8
 Get-Content -Raw LICENSE | Add-Content $notices -Encoding utf8

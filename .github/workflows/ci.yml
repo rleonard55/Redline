@@ -54,5 +54,6 @@ jobs:
         run: dotnet publish Redline -c Release -r win-x64 --self-contained true -p:RestoreLockedMode=true -p:DebugType=none -o artifacts/publish
       - name: Smoke test both published workers
         run: |
+          ./installer/Copy-Runtime.ps1 -Destination artifacts/publish
           Copy-Item artifacts/gector-v1 artifacts/publish/gector-v1 -Recurse
           ./installer/Smoke.ps1 -Path artifacts/publish
