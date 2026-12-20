@@ -19,10 +19,11 @@ $RECYCLE.BIN/
 .DS_Store
 
 # Rust
-native/harper-ffi/target/
+target/
 
 # Runtime crash dumps
 *crash.log
 
 # Build outputs (installer/build.ps1)
 artifacts/
+*.onnx

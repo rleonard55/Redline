@@ -1,3 +1,13 @@
+# Redline 2.x
+
+See README.md for the .NET 10 app, Rust worker, model staging and test commands. See VALIDATION.md for compatibility evidence, upgrade precautions and rollback. Keep the foreground, password, exclusion, privacy and test-safety rules below. Do not interact with personal apps without permission.
+
+Public releases use the existing rleonard55/Redline main branch, the repository noreply email and the vX.Y.Z tag. Obtain approval before publishing. Update Redline/Redline.csproj, Redline/app.manifest and the installer version references together. Build from a clean pushed commit. Verify both MSI payloads, run the worker smoke test and compare GitHub asset digests before making the release latest.
+
+The following notes describe the v0.9.3 tree. Historical paths, commands and test results apply to that tag.
+
+---
+
 # Redline — working notes for Claude
 
 Redline is a Windows system-wide spelling/grammar checker: it follows keyboard focus across apps via

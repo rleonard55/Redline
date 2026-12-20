@@ -1,0 +1,51 @@
+<Application x:Class="Redline.Desktop" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ShutdownMode="OnExplicitShutdown" ThemeMode="System">
+    <!-- Keep Fluent's implicit control styles live across theme changes.
+         Apply layout properties on controls so they don't shadow these styles. -->
+    <Application.Resources>
+        <Style x:Key="PopupAction" TargetType="Button">
+            <Setter Property="FontFamily" Value="Segoe UI"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource PopupText}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Face" Background="{TemplateBinding Background}" CornerRadius="4"
+                            Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource PopupSelection}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource PopupSelectedText}"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource PopupSelection}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource PopupSelectedText}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource PopupPressed}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="ActionLabel">
+            <TextBlock x:Name="Caption" Text="{Binding}" TextWrapping="Wrap"/>
+            <DataTemplate.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsEnabled, RelativeSource={RelativeSource AncestorType=Button}}" Value="False"/>
+                        <Condition Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="False"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Caption" Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <Setter TargetName="Caption" Property="Opacity" Value="0.76"/>
+                </MultiDataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </Application.Resources>
+</Application>
