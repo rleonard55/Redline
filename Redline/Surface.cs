@@ -32,23 +32,20 @@ sealed class Surface(nint requiredWindow = 0, Action? changed = null)
     public void Forget()
     {
         anchor = null; nativeAnchor = null; anchorId = null;
-        if (watching == null) return;
-        foreach (var ev in new[] { TextPattern.TextChangedEvent, TextPattern.TextSelectionChangedEvent })
+        if (watching is not { } target) return;
+        watching = null;
+        try
         {
-            try { Automation.RemoveAutomationEventHandler(ev, watching, TextChanged); }
-            catch (Exception e) when (e is ElementNotAvailableException or COMException or InvalidOperationException)
-            {
-                // A provider can exit between a foreground change and detachment.
-                Automation.RemoveAllEventHandlers();
-                break;
-            }
+            Automation.RemoveAutomationEventHandler(TextPattern.TextChangedEvent, target, TextChanged);
+            Automation.RemoveAutomationEventHandler(TextPattern.TextSelectionChangedEvent, target, TextChanged);
+            Automation.RemoveAutomationPropertyChangedEventHandler(target, Scrolled);
         }
-        try { Automation.RemoveAutomationPropertyChangedEventHandler(watching,Scrolled); }
-        catch (Exception e) when(e is ElementNotAvailableException or COMException or InvalidOperationException)
+        catch (Exception e) when (e is ElementNotAvailableException or COMException or InvalidOperationException)
         {
+            // A provider can exit between a foreground change and detachment.
+            // Removing another listener after RemoveAll can fault inside UIA.
             Automation.RemoveAllEventHandlers();
         }
-        watching = null;
     }
     void Scrolled(object sender, AutomationPropertyChangedEventArgs args)=>TextChanged(sender,args);
     void TextChanged(object sender, AutomationEventArgs args)
@@ -80,6 +77,16 @@ sealed class Surface(nint requiredWindow = 0, Action? changed = null)
         using var p = Process.GetProcessById(pid);
         return p.ProcessName + ".exe";
     }
+    // Mixed selections are unsafe even if the containing field is writable.
+    internal static bool Editable(bool? valueReadOnly, object selectionReadOnly) =>
+        valueReadOnly != true && (selectionReadOnly is false ||
+            selectionReadOnly == AutomationElement.NotSupported && valueReadOnly == false);
+
+    internal static bool OversizedLine(string prefix) =>
+        prefix.Length > Snapshot.Limit && prefix.AsSpan(0, Snapshot.Limit + 1).IndexOfAny('\r', '\n') < 0;
+
+    public bool TooLong { get; private set; }
+    public string? CaptureApp { get; private set; }
     Field? Read(string[] excluded, bool observe = false, CancellationToken ct=default)
     {
         nint h = GetForegroundWindow();
@@ -90,44 +97,89 @@ sealed class Surface(nint requiredWindow = 0, Action? changed = null)
         if (target == null) return null;
         var info = target.Current;
         if (info.ProcessId != pid || !info.HasKeyboardFocus || !info.IsEnabled || !info.IsKeyboardFocusable || info.IsPassword) return null;
-        string cls = info.ClassName ?? "";
-        if (Safety.Sensitive(info.AutomationId ?? "", info.Name ?? "", cls)) return null;
-        var password=target.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty,true);
-        if (target.TryGetCurrentPattern(ValuePattern.Pattern, out object value) && ((ValuePattern)value).Current.IsReadOnly) return null;
         var type = info.ControlType;
+        string cls = info.ClassName ?? "";
+        bool native = type == ControlType.Pane && cls == "Scintilla" && name.Equals("notepad++.exe",StringComparison.OrdinalIgnoreCase);
+        if (!native && type != ControlType.Edit && type != ControlType.Document &&
+            !(type == ControlType.Group && info.FrameworkId == "Chrome")) return null;
+        var password=target.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty,true);
+        if (password is not false && !(native && password == AutomationElement.NotSupported)) return null;
+        bool? valueReadOnly = target.TryGetCurrentPattern(ValuePattern.Pattern, out object value)
+            ? ((ValuePattern)value).Current.IsReadOnly : null;
+        if (valueReadOnly == true) return null;
+        // A static control's accessible name can be its entire contents.
+        var idText = info.AutomationId ?? "";
+        var label = info.Name ?? "";
+        if (label.Length > 4096 || idText.Length > 4096 || Safety.Sensitive(idText, label, cls)) return null;
+        bool StillFocused()
+        {
+            ct.ThrowIfCancellationRequested();
+            return GetForegroundWindow() == h && target.Current.HasKeyboardFocus;
+        }
+        if (!StillFocused()) return null;
+        if (observe) CaptureApp = name;
         // Scintilla has no UIA password property or TextPattern. Only the known native
         // Notepad++ document control can take this path. All other fields fail closed.
-        if (type==ControlType.Pane && cls=="Scintilla" && (password is false || password==AutomationElement.NotSupported) &&
-            name.Equals("notepad++.exe",StringComparison.OrdinalIgnoreCase))
+        if (native)
         {
             if(observe && watching!=null)Forget();
-            var captured=Scintilla.Capture(h,info.NativeWindowHandle,pid,name,ct);
-            if(captured is not { } data || !target.Current.HasKeyboardFocus)return null;
+            var captured=Scintilla.Capture(h,info.NativeWindowHandle,pid,name,ct,out bool tooLong);
+            if (observe) TooLong = tooLong;
+            if(captured is not { } data || !StillFocused())return null;
             return new(data.Item1,null,null,0,info.BoundingRectangle,data.Item2);
         }
-        if(password is not false || type != ControlType.Edit && type != ControlType.Document && !(type == ControlType.Group && info.FrameworkId == "Chrome")) return null;
         if (!target.TryGetCurrentPattern(TextPattern.Pattern, out object obj)) return null;
-        if (observe) Watch(target);
         var selections = ((TextPattern)obj).GetSelection();
         if (selections.Length != 1) return null;
         var sel = selections[0];
-        if (sel.GetAttributeValue(TextPattern.IsReadOnlyAttribute) is true) return null;
+        if (!Editable(valueReadOnly, sel.GetAttributeValue(TextPattern.IsReadOnlyAttribute)) || !StillFocused()) return null;
         var paragraph = sel.Clone();
         paragraph.MoveEndpointByRange(End, sel, Start);
         paragraph.ExpandToEnclosingUnit(TextUnit.Paragraph);
+        if (!StillFocused()) return null;
         var raw = paragraph.GetText(Snapshot.Limit + 2);
-        bool partial = raw.TrimEnd('\r', '\n').Length > Snapshot.Limit;
-        if (partial)
+        if (!StillFocused()) return null;
+        // Some providers walk every character synchronously. Do not reposition
+        // the endpoints across thousands of characters for an uncheckable line.
+        if (OversizedLine(raw))
         {
-            var bounded = sel.Clone();
-            bounded.MoveEndpointByRange(End, sel, Start);
-            bounded.MoveEndpointByUnit(Start, TextUnit.Character, -1700);
-            bounded.MoveEndpointByUnit(End, TextUnit.Character, 1200);
-            if (bounded.CompareEndpoints(Start, paragraph, Start) < 0) bounded.MoveEndpointByRange(Start, paragraph, Start);
-            if (bounded.CompareEndpoints(End, paragraph, End) > 0) bounded.MoveEndpointByRange(End, paragraph, End);
-            paragraph = bounded;
-            raw = paragraph.GetText(Snapshot.Limit + 1);
+            if (observe) TooLong = true;
+            return null;
         }
+        if (raw.TrimEnd('\r', '\n').Length > Snapshot.Limit)
+        {
+            // Paragraph may cover the entire document. A provider's Line can
+            // also be a soft wrap, so verify both boundaries before using it.
+            var line = sel.Clone();
+            line.MoveEndpointByRange(End, sel, Start);
+            line.ExpandToEnclosingUnit(TextUnit.Line);
+            if (!StillFocused()) return null;
+            raw = line.GetText(Snapshot.Limit + 2);
+            if (raw.TrimEnd('\r', '\n').Length > Snapshot.Limit)
+            {
+                if (observe) TooLong = true;
+                return null;
+            }
+            if (line.CompareEndpoints(Start, paragraph, Start) < 0 || line.CompareEndpoints(End, paragraph, End) > 0) return null;
+            if (line.CompareEndpoints(Start, paragraph, Start) != 0)
+            {
+                var prior = line.Clone();
+                prior.MoveEndpointByRange(End, line, Start);
+                if (prior.MoveEndpointByUnit(Start, TextUnit.Character, -1) != -1 ||
+                    prior.GetText(2) is not ("\r" or "\n" or "\r\n")) return null;
+            }
+            if (!StillFocused()) return null;
+            if (line.CompareEndpoints(End, paragraph, End) != 0 && !raw.EndsWith('\n') && !raw.EndsWith('\r'))
+            {
+                var next = line.Clone();
+                next.MoveEndpointByRange(Start, line, End);
+                if (next.MoveEndpointByUnit(End, TextUnit.Character, 1) != 1 ||
+                    next.GetText(2) is not ("\r" or "\n" or "\r\n")) return null;
+            }
+            paragraph = line;
+        }
+        if (!StillFocused()) return null;
+        if (observe) Watch(target);
         // Some providers promote Paragraph to Document. Re-anchor at the selection
         // and require an exact range match before treating a line as a paragraph.
         if (raw.TrimEnd('\r', '\n').IndexOfAny(['\r', '\n']) >= 0)
@@ -139,11 +191,12 @@ sealed class Surface(nint requiredWindow = 0, Action? changed = null)
             int left = prefixText.LastIndexOfAny(['\r', '\n']) + 1;
             int right = raw.IndexOfAny(['\r', '\n'], prefixText.Length);
             if (right < 0) right = raw.Length;
-            if (partial && left > 0 && right < raw.Length) partial = false;
             paragraph = sel.Clone();
             paragraph.MoveEndpointByRange(End, sel, Start);
             paragraph.MoveEndpointByUnit(Start, TextUnit.Character, left - prefixText.Length);
+            if (!StillFocused()) return null;
             paragraph.MoveEndpointByUnit(End, TextUnit.Character, right - prefixText.Length);
+            if (!StillFocused()) return null;
             raw = raw[left..right];
             if (paragraph.GetText(Snapshot.Limit + 1) != raw) return null;
         }
@@ -157,7 +210,7 @@ sealed class Surface(nint requiredWindow = 0, Action? changed = null)
         string id = pid + "/" + string.Join(".", target.GetRuntimeId());
         nint edit = info.NativeWindowHandle;
         if (edit == 0 || GetAncestor(edit, 2) != h || !Regex.IsMatch(cls, @"^(Edit|RichEdit\w*)$", RegexOptions.IgnoreCase)) edit = 0;
-        return new(new(id, h, name, text, before.Length, selected.Length, partial), paragraph, sel, edit, info.BoundingRectangle);
+        return new(new(id, h, name, text, before.Length, selected.Length), paragraph, sel, edit, info.BoundingRectangle);
     }
 
     public Snapshot? Capture(string[] excluded,CancellationToken ct=default) =>
@@ -170,6 +223,8 @@ sealed class Surface(nint requiredWindow = 0, Action? changed = null)
         var id=anchorId;
         // A cancelled pass must not lose the last confirmed paragraph identity.
         ct.ThrowIfCancellationRequested();
+        CaptureApp = null;
+        TooLong = false;
         var field=Read(excluded,true,ct);
         if(field==null){Forget();return default;}
         ct.ThrowIfCancellationRequested();

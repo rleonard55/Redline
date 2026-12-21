@@ -5,7 +5,7 @@ function Get-PayloadDigests([string]$folder){
 }
 foreach($variant in '','-offline'){
     $dir=Join-Path 'artifacts' ('inspect'+$variant+'-'+[guid]::NewGuid().ToString('N'))
-    $msi="artifacts/Redline-2.0.4-x64$variant.msi"
+    $msi="artifacts/Redline-2.0.5-x64$variant.msi"
     & $Wix msi decompile $msi -x $dir -o "$dir.wxs"
     if($LASTEXITCODE){throw 'Unable to extract installer'}
     $source=Get-PayloadDigests "artifacts/publish$variant"

@@ -36,6 +36,7 @@ sealed class Tray : IDisposable
     bool busy, disposed;
     Upgrade? available;
     long elapsed;
+    (string App, long Ms) recentCapture, slowestCapture;
     public Tray(Profile? localProfile = null, nint requiredWindow = 0)
     {
         profile = localProfile ?? new(Profile.Home);
@@ -97,6 +98,7 @@ sealed class Tray : IDisposable
         if(keep)markerExpiry.Start();
         if (focus)
         {
+            engine.SetEditorPresent(false);
             engine.Clear();
             if (access.Wait(0)) _ = Detach();
         }
@@ -131,9 +133,21 @@ sealed class Tray : IDisposable
         var clock = Stopwatch.StartNew();
         try
         {
-            var frame = await Uia(() => Task.FromResult(surface.CaptureFrame(excluded,p.General.ParagraphGutter,ct)),ct);
+            var (frame, app, tooLong, captureMs) = await Uia(() =>
+            {
+                var start = Stopwatch.GetTimestamp();
+                var captured = surface.CaptureFrame(excluded,p.General.ParagraphGutter,ct);
+                return Task.FromResult((captured, surface.CaptureApp, surface.TooLong,
+                    (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds));
+            },ct);
             var snapshot=frame.Data;
             ct.ThrowIfCancellationRequested();
+            engine.SetEditorPresent(snapshot != null);
+            if (p.General.DiagnosticsMode && app != null)
+            {
+                recentCapture = (app, captureMs);
+                if (slowestCapture.App == null || captureMs > slowestCapture.Ms) slowestCapture = recentCapture;
+            }
             if(!frame.Continued || frame.Gutter==null)
             {
                 overlay.Marker.Set(null);
@@ -143,7 +157,7 @@ sealed class Tray : IDisposable
             if (snapshot == null || string.IsNullOrWhiteSpace(snapshot.Text))
             {
                 engine.Clear();
-                if (explicitReview) Notify("No supported editable paragraph in focus.");
+                if (explicitReview) Notify(tooLong ? "This line is too long to check. Try a shorter paragraph." : "No supported editable paragraph in focus.");
                 return;
             }
             source = snapshot; lastApp = snapshot.App;
@@ -210,6 +224,7 @@ sealed class Tray : IDisposable
         {
             if (!ct.IsCancellationRequested)
             {
+                if (source == null) engine.SetEditorPresent(false);
                 markerExpiry.Stop(); overlay.Marker.Set(null);
                 status = "Check unavailable · " + ex.GetType().Name;
                 if (explicitReview) Notify(status);
@@ -291,6 +306,7 @@ sealed class Tray : IDisposable
     {
         profile.Save(Profile.Config, JsonSerializer.Serialize(next, Profile.Json));
         prefs = next;
+        if (!prefs.General.DiagnosticsMode) recentCapture = slowestCapture = default;
         if (!prefs.General.CheckForUpdates) checking?.Cancel();
         engine.Stop();
         if (!signals.Register(next.General.Hotkey)) Notify("Shortcut unavailable. Choose another in Settings.");
@@ -299,9 +315,13 @@ sealed class Tray : IDisposable
     }
     string Report()
     {
+        if (!prefs.General.DiagnosticsMode) return status;
         using var self = Process.GetCurrentProcess();
-        string info = status + (prefs.General.DiagnosticsMode ? $"\nMost recent pass {elapsed} ms including delay · tray {self.WorkingSet64 >> 20} MiB · {self.HandleCount} handles" : "");
-        return info;
+        string capture = recentCapture.App == null ? "No capture timing yet" :
+            $"Latest capture {recentCapture.App} {recentCapture.Ms} ms\nSlowest capture this session {slowestCapture.App} {slowestCapture.Ms} ms";
+        return $"{status}\n{capture}\nMost recent pass {elapsed} ms including delay" +
+            $"\nWorking sets · tray {self.WorkingSet64 >> 20} MiB · {engine.WorkerMemory()}" +
+            $"\nTray private memory {self.PrivateMemorySize64 >> 20} MiB · {self.HandleCount} handles";
     }
     void Configure()
     {

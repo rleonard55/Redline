@@ -10,6 +10,12 @@ sealed class Analysis : IDisposable
     string last = "";
     int epoch;
     public int Cached => cache.Count;
+    public string WorkerMemory() => $"Harper {rules.Memory()} · AI grammar {grammar.Memory()}";
+    public void SetEditorPresent(bool present)
+    {
+        rules.SetEditorPresent(present);
+        grammar.SetEditorPresent(present);
+    }
     public void Clear()
     {
         Interlocked.Increment(ref epoch);

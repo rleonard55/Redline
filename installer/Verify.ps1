@@ -16,7 +16,7 @@ function Inspect-Package([string]$file, [switch]$IsPrevious) {
     Get-Rows $db 'SELECT `Property`, `Value` FROM `Property`' 2|ForEach-Object {$properties[$_[0]]=$_[1]}
     if($properties.UpgradeCode -ne '{28A90438-1D75-4474-8643-69FBD4944DE3}' -or $properties.ALLUSERS -eq '1'){throw 'Wrong MSI identity or scope'}
     if(!$IsPrevious){
-        if($properties.ProductVersion -ne '2.0.4'){throw 'Unexpected MSI product version'}
+        if($properties.ProductVersion -ne '2.0.5'){throw 'Unexpected MSI product version'}
         if($properties.ARPPRODUCTICON -ne 'RedlineIcon'){throw 'Missing installed apps icon reference'}
         $icons=@(Get-Rows $db 'SELECT `Name` FROM `Icon`' 1)
         if($icons.Count -ne 1 -or $icons[0][0] -ne 'RedlineIcon'){throw 'Missing original MSI icon'}
@@ -25,9 +25,9 @@ function Inspect-Package([string]$file, [switch]$IsPrevious) {
         $versions=@{}
         Get-Rows $db 'SELECT `FileName`, `Version` FROM `File`' 2|ForEach-Object {$versions[($_[0] -split '\|')[-1]]=$_[1]}
         foreach($name in 'Redline.exe','Redline.dll'){
-            if($versions[$name] -ne '2.0.4.0'){throw "Unexpected version for $name"}
+            if($versions[$name] -ne '2.0.5.0'){throw "Unexpected version for $name"}
         }
-        Write-Host 'Verified shortcut and ARP icon references and file revision 2.0.4.0'
+        Write-Host 'Verified shortcut and ARP icon references and file revision 2.0.5.0'
     }
     $steps=@{}
     Get-Rows $db 'SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`' 2|ForEach-Object {$steps[$_[0]]=[int]$_[1]}
@@ -41,7 +41,7 @@ function Inspect-Package([string]$file, [switch]$IsPrevious) {
 }
 if($Previous){$old=Inspect-Package $Previous -IsPrevious}
 foreach($variant in '','-offline'){
-    $path="artifacts/Redline-2.0.4-x64$variant.msi"
+    $path="artifacts/Redline-2.0.5-x64$variant.msi"
     $files=Inspect-Package $path
     if($Previous -and $old['Redline.exe'] -ne $files['Redline.exe']){throw 'Different executable component'}
     foreach($name in 'Redline.exe','coreclr.dll','PresentationFramework.dll','onnxruntime.dll','vcruntime140.dll','msvcp140.dll','redline-rules.exe','THIRD-PARTY-NOTICES.txt'){

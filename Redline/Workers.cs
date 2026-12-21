@@ -62,14 +62,50 @@ static class Bundles
     }
 }
 
-sealed class Worker(string mode, string folder = "", int idleMs = 120000) : IDisposable
+sealed class Worker(string mode, string folder = "", int idleMs = 120000, int awayMs = 30000) : IDisposable
 {
     readonly SemaphoreSlim gate = new(1, 1);
     System.Threading.Timer? idle;
     Process? child;
     readonly object sync = new();
     bool disposed;
+    long? awaySince;
+    long lastReply;
     internal int? Pid { get { lock (sync) return child?.Id; } }
+    internal string Memory()
+    {
+        lock (sync)
+        {
+            if (child == null) return "off";
+            try
+            {
+                child.Refresh();
+                return child.HasExited ? "off" : $"{child.WorkingSet64 >> 20} MiB";
+            }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+            { return "unavailable"; }
+        }
+    }
+    internal void SetEditorPresent(bool present)
+    {
+        lock (sync)
+        {
+            if (present == (awaySince == null)) return;
+            awaySince = present ? null : Environment.TickCount64;
+            // A null timer means no worker or a request in flight. Never interrupt a reply.
+            if (idle != null) ScheduleExit();
+        }
+    }
+    void ScheduleExit()
+    {
+        long deadline = lastReply + idleMs;
+        if (awaySince is long left) deadline = Math.Min(deadline, left + awayMs);
+        idle?.Dispose();
+        System.Threading.Timer? handle = null;
+        handle = new(_ => { lock (sync) if (handle == idle) Stop(); }, null,
+            (int)Math.Clamp(deadline - Environment.TickCount64, 0, idleMs), Timeout.Infinite);
+        idle = handle;
+    }
     public async Task<string> Ask(string text, CancellationToken token)
     {
         if (text.Length > Snapshot.Limit) throw new InvalidDataException();
@@ -108,9 +144,8 @@ sealed class Worker(string mode, string folder = "", int idleMs = 120000) : IDis
             {
                 if (!disposed && child == p)
                 {
-                    System.Threading.Timer? handle = null;
-                    handle = new(_ => { lock (sync) if (handle == idle) Stop(); }, null, idleMs, Timeout.Infinite);
-                    idle = handle;
+                    lastReply = Environment.TickCount64;
+                    ScheduleExit();
                 }
             }
             return reply;

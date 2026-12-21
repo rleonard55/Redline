@@ -1,11 +1,13 @@
 using System.IO;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Windows.Automation;
 using Redline;
 
 if (args is ["engine-matrix", var corpus, var output, var flags, var count, var cooldown] && int.TryParse(flags, out int modeBits) && int.TryParse(count, out int caseCount) && int.TryParse(cooldown, out int coolSeconds)) return await EngineMatrix.Run(corpus, output, modeBits, caseCount, coolSeconds);
-if (args is ["worker-idle"])
+if (args is ["worker-idle"] or ["worker-away"])
 {
+    bool away = args[0] == "worker-away";
     async Task<bool> TimeoutCheck(string mode)
     {
         using var worker=new Worker(mode, Path.GetFullPath("artifacts/gector-v1"));
@@ -15,9 +17,15 @@ if (args is ["worker-idle"])
         await worker.Ask("The files is ready.",default);
         if(worker.Pid!=process.Id)return false;
         var idle=Stopwatch.StartNew();
+        if (away)
+        {
+            worker.SetEditorPresent(false);
+            await Task.Delay(5000);
+            worker.SetEditorPresent(false);
+        }
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(130));
-        Console.WriteLine($"{mode} exit after second reply {idle.Elapsed.TotalSeconds:F2} s");
-        return idle.Elapsed.TotalSeconds is >119 and <130;
+        Console.WriteLine($"{mode} {args[0]} exit after second reply {idle.Elapsed.TotalSeconds:F2} s");
+        return away ? idle.Elapsed.TotalSeconds is >29 and <34 : idle.Elapsed.TotalSeconds is >119 and <130;
     }
     return (await Task.WhenAll(TimeoutCheck("rules"),TimeoutCheck("grammar"))).All(x=>x)?0:1;
 }
@@ -27,6 +35,8 @@ if (args is ["gutter-preview"] or ["gutter"] or ["gutter-editor"]) return ThemeP
 if (args is ["popups"]) return ThemeProbe.Run(true);
 if (args is ["themes"]) return ThemeProbe.Run();
 if (args is ["soak"] or ["soak-editor"]) return ResourceProbe.Start(args[0]=="soak-editor");
+if (args is ["large-editor"]) return ResourceProbe.Start(true, large:true);
+if (args is ["large"]) return await ResourceProbe.Large();
 if (args is ["editor"] or ["ui"] or ["idle"]) return DesktopProbe.Run(args[0]);
 if (args is ["apply"]) return await DesktopProbe.VerifyEditor();
 int fail = 0;
@@ -36,6 +46,15 @@ void Test(bool passed, string name)
     if (!passed) fail++;
 }
 var fixtureParagraph=new Snapshot("fixture",1,"synthetic","mispelled sentnce ",18,0);
+Test(Surface.Editable(null, false) && Surface.Editable(false, AutomationElement.NotSupported),
+    "one affirmative editability signal when the other is unavailable");
+Test(!Surface.Editable(true, false) && !Surface.Editable(false, true) &&
+    !Surface.Editable(false, TextPattern.MixedAttributeValue) && !Surface.Editable(null, AutomationElement.NotSupported) &&
+    !Surface.Editable(null, null!), "reject conflicting, mixed and unknown editability");
+string limit = new('a', Snapshot.Limit);
+Test(!Surface.OversizedLine(limit) && !Surface.OversizedLine(limit + "\r\n") &&
+    Surface.OversizedLine(limit + "a\n") && Surface.OversizedLine(new string('a', 52000)) &&
+    !Surface.OversizedLine("Short.\n" + limit), "line limit permits terminators and promoted multiline documents");
 var issue=new Finding(0,9,Kind.Spelling,"synthetic","",["misspelled"]);
 Finding[] pair=[issue,issue with {Start=10,Length=7,Choices=["sentence"]}];
 Test(ParagraphMarker.Eligible(fixtureParagraph,pair) && !ParagraphMarker.Eligible(fixtureParagraph with {Partial=true},pair)
@@ -194,6 +213,20 @@ try
     {
         var findings = Analysis.Harper(await w.Ask("This is is the the example.", default));
         Test(findings.Any(f => f.Choices.Length > 0), "Harper rule engine");
+    }
+    using (var w = new Worker("rules", idleMs: 4000, awayMs: 500))
+    {
+        Test(w.Memory() == "off", "diagnostics never start an idle worker");
+        await w.Ask("This is is an example.", default);
+        using var child = Process.GetProcessById(w.Pid!.Value);
+        w.SetEditorPresent(false);
+        w.SetEditorPresent(true);
+        await Task.Delay(800);
+        Test(!child.HasExited && w.Memory().EndsWith("MiB"), "return to editor cancels early exit");
+        w.SetEditorPresent(false);
+        Test(child.WaitForExit(2000) && w.Memory() == "off", "leave editor unloads worker");
+        await w.Ask("The example is ready.", default);
+        Test(w.Pid != null, "worker restarts on demand");
     }
     string[] samples = ["She have two copies of the report.", "Did you sent the email?", "The files is ready for review.", "Please reply by Friday."];
     using var current = Process.GetCurrentProcess();

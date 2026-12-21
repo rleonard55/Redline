@@ -15,7 +15,7 @@ static class ResourceProbe
     static T Get<T>(object instance, string field) =>
         (T)instance.GetType().GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(instance)!;
 
-    public static int Start(bool editor)
+    public static int Start(bool editor, bool large=false)
     {
         int status = 1;
         var thread = new Thread(() =>
@@ -26,7 +26,7 @@ static class ResourceProbe
             {
                 try
                 {
-                    status = editor ? await Editor() : await Measure();
+                    status = large ? await LargeEditor() : editor ? await Editor() : await Measure();
                 }
                 catch (Exception error) { Console.Error.WriteLine($"Probe failed {error.GetType().Name} {error.HResult}"); }
                 finally { app.Shutdown(); }
@@ -37,6 +37,85 @@ static class ResourceProbe
         thread.Start();
         thread.Join();
         return status;
+    }
+
+    static async Task<int> LargeEditor()
+    {
+        string text = string.Concat(Enumerable.Repeat("Sample line for testing.\r\n", 20000));
+        var readOnly = new TextBox { IsReadOnly = true, Text = text };
+        System.Windows.Automation.AutomationProperties.SetName(readOnly, text);
+        var input = new TextBox { AcceptsReturn = true, Text = text };
+        var small = new TextBox { Text = "Short editable text." };
+        var panel = new DockPanel();
+        DockPanel.SetDock(small, Dock.Top);
+        panel.Children.Add(small);
+        panel.Children.Add(new TextBlock { Text = text });
+        var window = new Window { Title = "Redline synthetic capture", Width = 420, Height = 180 };
+        window.Show();
+        Console.WriteLine(new WindowInteropHelper(window).Handle);
+        while (await Task.Run(Console.ReadLine).WaitAsync(TimeSpan.FromSeconds(20)) is string command)
+        {
+            if (!window.IsActive) return 1;
+            FrameworkElement content = command switch
+            {
+                "static" => new TextBlock { Text = text, Focusable = true },
+                "readonly" => readOnly,
+                "multiline" => input,
+                "beside" => panel,
+                "long" => new TextBox { Text = new string('a', 52000) },
+                _ => throw new InvalidDataException()
+            };
+            window.Content = content;
+            window.UpdateLayout();
+            FrameworkElement target = content == panel ? small : content;
+            target.Focus();
+            if (target is TextBox box) box.Select(box.Text.Length / 2, 0);
+            Console.WriteLine(target.IsKeyboardFocused ? "ready" : "inactive");
+        }
+        return 0;
+    }
+
+    public static async Task<int> Large()
+    {
+        using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
+        {
+            ArgumentList = { "large-editor" }, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true
+        })!;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var guard = deadline.Token.Register(() => { if (!child.HasExited) child.Kill(); });
+        try
+        {
+            var hwnd = nint.Parse((await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)))!);
+            child.Refresh();
+            if (hwnd == 0 || child.MainWindowHandle != hwnd) return 1;
+            Surface.SetForegroundWindow(hwnd);
+            var surface = new Surface(hwnd, () => { });
+            try
+            {
+                foreach (var (command, expected) in new (string, string?)[]
+                    { ("beside", "Short editable text."), ("static", null), ("readonly", null),
+                      ("multiline", "Sample line for testing."), ("long", null) })
+                {
+                    await child.StandardInput.WriteLineAsync(command);
+                    if (await child.StandardOutput.ReadLineAsync() != "ready" || Surface.GetForegroundWindow() != hwnd) return 1;
+                    var timer = Stopwatch.StartNew();
+                    long start = GC.GetAllocatedBytesForCurrentThread();
+                    var snapshot = surface.CaptureFrame([], true, deadline.Token).Data;
+                    long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+                    Console.WriteLine($"{command} capture {timer.ElapsedMilliseconds} ms, {allocated / 1024} KiB allocated");
+                    if (Surface.GetForegroundWindow() != hwnd || snapshot?.Text != expected ||
+                        surface.TooLong != (command == "long") ||
+                        (command is "static" or "readonly" && allocated > 512 * 1024)) return 1;
+                }
+                return 0;
+            }
+            finally { surface.Forget(); }
+        }
+        finally
+        {
+            child.StandardInput.Close();
+            if (!child.WaitForExit(1500)) child.Kill();
+        }
     }
 
     static async Task<int> Editor()

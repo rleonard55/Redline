@@ -1,7 +1,7 @@
 <Project Sdk="WixToolset.Sdk/6.0.2">
 <PropertyGroup>
   <InstallerPlatform>x64</InstallerPlatform>
-  <OutputName>Redline-2.0.4-x64$(Variant)</OutputName>
+  <OutputName>Redline-2.0.5-x64$(Variant)</OutputName>
   <DefineConstants>Source=$(MSBuildThisFileDirectory)..\artifacts\publish$(Variant)\</DefineConstants>
   <SuppressIces>ICE38;ICE61;ICE64;ICE69;ICE91</SuppressIces>
 </PropertyGroup>

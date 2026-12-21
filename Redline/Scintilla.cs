@@ -27,8 +27,9 @@ sealed record Scintilla(nint Window, nint Editor, nint Buffer, int Start, int Li
     }
     static int Get(nint hwnd,uint message,int w=0,int l=0) => checked((int)Query(hwnd,message,w,l));
 
-    public static (Snapshot,Scintilla)? Capture(nint window,nint edit,int pid,string app,CancellationToken ct)
+    public static (Snapshot,Scintilla)? Capture(nint window,nint edit,int pid,string app,CancellationToken ct,out bool tooLong)
     {
+        tooLong=false;
         if (!app.Equals("notepad++.exe",StringComparison.OrdinalIgnoreCase) || edit==0 ||
             Surface.GetForegroundWindow()!=window || GetParent(edit)!=window ||
             GetWindowThreadProcessId(edit,out int owner)==0 || owner!=pid ||
@@ -43,13 +44,7 @@ sealed record Scintilla(nint Window, nint Editor, nint Buffer, int Start, int Li
         if(line<0 || first<0 || last<first || Math.Min(anchor,pos)<first || Math.Max(anchor,pos)>last) return null;
         var native=new Scintilla(window,edit,buffer,first,line);
         int start=first, end=last;
-        bool partial=last-first>Snapshot.Limit;
-        if(partial)
-        {
-            start=Math.Clamp(pos-1700,first,last-Snapshot.Limit);
-            end=start+Snapshot.Limit;
-            if(anchor<start || anchor>end)return null;
-        }
+        if(last-first>Snapshot.Limit){tooLong=true;return null;}
         byte[] data=new byte[end-start];
         var timer=Stopwatch.StartNew();
         for(int i=0;i<data.Length;i++)
@@ -62,11 +57,6 @@ sealed record Scintilla(nint Window, nint Editor, nint Buffer, int Start, int Li
             data[i]=(byte)Get(edit,CharAt,start+i);
         }
         if(!native.Active() || Get(edit,Position)!=pos || Get(edit,Anchor)!=anchor || Get(edit,LineEnd,line)!=last)return null;
-        if(partial)
-        {
-            while(start<end && (data[0]&0xc0)==0x80){data=data[1..];start++;}
-            while(end<last && end>start && (Get(edit,CharAt,end)&0xc0)==0x80)end--;
-        }
         if(Math.Min(pos,anchor)<start || Math.Max(pos,anchor)>end)return null;
         try
         {
@@ -74,7 +64,7 @@ sealed record Scintilla(nint Window, nint Editor, nint Buffer, int Start, int Li
             if(text.IndexOfAny(['\r','\n','\0'])>=0)return null;
             int caret=Utf8.GetCharCount(data,0,Math.Min(anchor,pos)-start);
             int selected=Utf8.GetCharCount(data,Math.Min(anchor,pos)-start,Math.Abs(pos-anchor));
-            var snap=new Snapshot($"{pid}/{edit}/{buffer}/{line}/{start}",window,app,text,caret,selected,partial);
+            var snap=new Snapshot($"{pid}/{edit}/{buffer}/{line}/{start}",window,app,text,caret,selected);
             return (snap,native with {Start=start});
         }
         catch(DecoderFallbackException){return null;}

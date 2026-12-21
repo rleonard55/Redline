@@ -1,5 +1,5 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Redline" Manufacturer="Redline" Version="2.0.4" Language="1033" Scope="perUser" UpgradeCode="28A90438-1D75-4474-8643-69FBD4944DE3">
+  <Package Name="Redline" Manufacturer="Redline" Version="2.0.5" Language="1033" Scope="perUser" UpgradeCode="28A90438-1D75-4474-8643-69FBD4944DE3">
     <MajorUpgrade Schedule="afterInstallExecute" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="Remove the newer version before downgrading Redline."/>
     <Icon Id="RedlineIcon" SourceFile="$(var.Source)..\..\Redline\Redline.ico"/>
     <Property Id="ARPPRODUCTICON" Value="RedlineIcon"/>
