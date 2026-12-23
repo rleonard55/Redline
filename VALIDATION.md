@@ -2,6 +2,12 @@
 
 The local test builds and checksums below document development history. Use the [GitHub release](https://github.com/rleonard55/Redline/releases/latest) for distributed installers and checksums. The previous public baseline is [v0.9.3](https://github.com/rleonard55/Redline/releases/tag/v0.9.3).
 
+## 2.0.6 · hover correction
+
+- A local Chrome contenteditable fixture removed the selection for 185 ms after Redline selected the correction. Windows UI Automation returned zero ranges despite the original field retaining focus. The previous code stopped on the first read. The updated code checks again only for a missing range in the original focused field, up to four additional checks before selecting and within the existing ten checks after selecting. Checks are spaced 35 ms apart plus provider time. No replacement is retried.
+- The Release build and 57 regression checks passed. The `browser-apply` probe verified the correction after selection recovery and rejected a persistent missing selection, an intervening text change and a switch to a second field with identical content and selection. The `apply` and `popups` probes passed in synthetic WPF windows, including stale caret, exclusion, hover focus and one-click correction.
+- The browser test simulates a selection refresh. It does not establish the cause of every warning in ChatGPT or other editors. No profile migration is needed. The change is outside the v2.0.5 tag.
+
 ## 2.0.5 · memory and large controls
 
 - The local Release build and 57 synthetic regression checks passed. The new cases cover unknown, mixed and conflicting editability, the line length boundary, diagnostic reads without starting a worker, early exit, returning to an editor and restarting on demand. The Rust test target compiled and contains no unit tests. The real Harper worker was exercised from the regression harness and packaged smoke test.

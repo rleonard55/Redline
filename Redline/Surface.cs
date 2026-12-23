@@ -87,9 +87,14 @@ sealed class Surface(nint requiredWindow = 0, Action? changed = null)
 
     public bool TooLong { get; private set; }
     public string? CaptureApp { get; private set; }
-    Field? Read(string[] excluded, bool observe = false, CancellationToken ct=default)
+    Field? Read(string[] excluded, bool observe = false, CancellationToken ct=default) =>
+        Read(excluded, null, out _, observe, ct);
+
+    Field? Read(string[] excluded, Snapshot? expected, out bool selectionPending, bool observe = false, CancellationToken ct=default)
     {
+        selectionPending = false;
         nint h = GetForegroundWindow();
+        if (expected != null && h != expected.Window) return null;
         if (h == 0 || (requiredWindow != 0 && h != requiredWindow) || GetWindowThreadProcessId(h, out int pid) == 0 || pid == Environment.ProcessId) return null;
         string name = NameOf(pid);
         if (Safety.Block(name, excluded)) return null;
@@ -128,8 +133,13 @@ sealed class Surface(nint requiredWindow = 0, Action? changed = null)
             if(captured is not { } data || !StillFocused())return null;
             return new(data.Item1,null,null,0,info.BoundingRectangle,data.Item2);
         }
+        string id = pid + "/" + string.Join(".", target.GetRuntimeId());
+        if (expected != null && expected.Id != id) return null;
         if (!target.TryGetCurrentPattern(TextPattern.Pattern, out object obj)) return null;
         var selections = ((TextPattern)obj).GetSelection();
+        // Chromium can briefly report no range while updating a selection.
+        // Only the original focused control may be polled again. Never guess a range.
+        selectionPending = selections.Length == 0 && expected != null && StillFocused();
         if (selections.Length != 1) return null;
         var sel = selections[0];
         if (!Editable(valueReadOnly, sel.GetAttributeValue(TextPattern.IsReadOnlyAttribute)) || !StillFocused()) return null;
@@ -207,7 +217,6 @@ sealed class Surface(nint requiredWindow = 0, Action? changed = null)
         prefix.MoveEndpointByRange(End, sel, Start);
         string before = prefix.GetText(Snapshot.Limit + 1), selected = sel.GetText(Snapshot.Limit + 1);
         if (!text.StartsWith(before + selected, StringComparison.Ordinal) || GetForegroundWindow() != h || !target.Current.HasKeyboardFocus) return null;
-        string id = pid + "/" + string.Join(".", target.GetRuntimeId());
         nint edit = info.NativeWindowHandle;
         if (edit == 0 || GetAncestor(edit, 2) != h || !Regex.IsMatch(cls, @"^(Edit|RichEdit\w*)$", RegexOptions.IgnoreCase)) edit = 0;
         return new(new(id, h, name, text, before.Length, selected.Length), paragraph, sel, edit, info.BoundingRectangle);
@@ -307,51 +316,72 @@ sealed class Surface(nint requiredWindow = 0, Action? changed = null)
     }
     public async Task<string> Apply(Snapshot s, int at, int count, string replacement, string[] excluded)
     {
-        const string stale = "Text, selection or focus changed. Check again.";
+        const string focus = "Editor focus changed. Return to the original field and try again.";
+        const string unavailable = "Redline couldn't verify the original field. Click in the editor and check again.";
+        const string paragraph = "The editor or paragraph changed. Check again.";
+        const string textChanged = "The text changed. Check the latest suggestions.";
+        const string selection = "The editor didn't confirm the selection. Check the highlighted text and try again.";
         if (count <= 0 || at < 0 || count > s.Text.Length - at || !Safety.Plain(replacement) || s.Partial ||
            s.Text.Length - count + replacement.Length > Snapshot.Limit || s.Text.AsSpan(at, count).Contains('\uFFFC')) return "Unsupported edit";
-        var f = Read(excluded);
-        if (!Matches(f, s) || f!.Data != s) return stale;
+        var f = Read(excluded, s, out bool pending);
+        for (int poll = 0; pending && poll < 4; poll++)
+        {
+            await Task.Delay(35).ConfigureAwait(false);
+            f = Read(excluded, s, out pending);
+        }
+        if (GetForegroundWindow() != s.Window) return focus;
+        if (f == null) return pending ? selection : unavailable;
+        if (!Matches(f, s)) return paragraph;
+        if (f.Data.Text != s.Text) return textChanged;
+        if (f.Data != s) return "The caret or selection changed. Check again.";
         var expected = s.Text[..at] + replacement + s.Text[(at + count)..];
         TextPatternRange? range=null;
         if(f.Native is { } native)
         {
-            if(!native.Select(s.Text,at,count))return stale;
+            if(!native.Select(s.Text,at,count))return selection;
         }
         else
         {
             range=Range(f,at,count);
-            if(range==null)return stale;
+            if(range==null)return "Redline couldn't locate the exact text. Check again.";
+            if (GetForegroundWindow() != s.Window) return focus;
             range.Select();
         }
         for (int poll = 0; poll < 10; poll++)
         {
             await Task.Delay(35).ConfigureAwait(false);
-            var check = Read(excluded);
-            if (!Matches(check, s) || check!.Data.Text != s.Text || check.Edit != f.Edit) return stale;
-            if (check.Data.Caret != at || check.Data.Selected != count || check.Native!=f.Native || range!=null && check.Selection!.CompareEndpoints(Start, range, Start) != 0) continue;
-            if (new[] { 16, 17, 18, 91, 92 }.Any(k => GetAsyncKeyState(k) < 0) || GetForegroundWindow() != s.Window) return stale;
-            if (check.Native is { } current && !current.Active()) return stale;
+            var check = Read(excluded, s, out pending);
+            if (GetForegroundWindow() != s.Window) return focus;
+            if (pending) continue;
+            if (check == null) return unavailable;
+            if (!Matches(check, s) || check.Edit != f.Edit || check.Native != f.Native) return paragraph;
+            if (check.Data.Text != s.Text) return textChanged;
+            if (check.Data.Caret != at || check.Data.Selected != count ||
+                range != null && (check.Selection!.CompareEndpoints(Start, range, Start) != 0 ||
+                    check.Selection.CompareEndpoints(End, range, End) != 0)) continue;
+            if (new[] { 16, 17, 18, 91, 92 }.Any(k => GetAsyncKeyState(k) < 0))
+                return "Release Ctrl, Alt, Shift and the Windows key, then try again.";
+            if (GetForegroundWindow() != s.Window || check.Native is { } current && !current.Active()) return focus;
             bool sent = Insert(f.Edit, replacement, false);
             for (int retry = 0; retry < 9; retry++)
             {
                 await Task.Delay(65).ConfigureAwait(false);
-                var after = Read(excluded);
+                var after = Read(excluded, s, out _);
                 if (!Matches(after, s)) return "Edit unverified. Inspect document.";
                 if (after!.Data.Text == expected) return "Verified";
                 if (retry < 8) continue;
                 if (after.Data.Text == s.Text) return "No change";
                 if (Safety.OwnedPartial(s.Text, at, count, replacement, after.Data.Text) && after.Edit == f.Edit &&
                     after.Data.Selected == 0 && after.Data.Caret == at + after.Data.Text.Length - s.Text.Length + count &&
-                    Read(excluded)?.Data == after.Data && GetForegroundWindow() == s.Window && Insert(f.Edit, "", true))
+                    Read(excluded, s, out _)?.Data == after.Data && GetForegroundWindow() == s.Window && Insert(f.Edit, "", true))
                 {
                     await Task.Delay(140).ConfigureAwait(false);
-                    var restored = Read(excluded);
+                    var restored = Read(excluded, s, out _);
                     if (Matches(restored, s) && restored!.Data.Text == s.Text) return "Partial edit undone";
                 }
             }
             return sent ? "Unexpected edit. Inspect document." : "Input interrupted. Inspect document.";
         }
-        return stale;
+        return selection;
     }
 }

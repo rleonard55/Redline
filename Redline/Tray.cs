@@ -244,6 +244,7 @@ sealed class Tray : IDisposable
     async void Decide(Finding? item, bool paragraph, Decision? decision, List<Mark>? anchors=null)
     {
         if (busy || source is not { } snapshot || Surface.GetForegroundWindow() != snapshot.Window) return;
+        bool quick = decision != null;
         busy = true; var items = suggestions;
         anchors ??= overlay.Marks;
         Clear(false);
@@ -277,8 +278,9 @@ sealed class Tray : IDisposable
             if(disposed || decision==null)return;
             if (decision.Action == "edit")
             {
-                if (Surface.GetForegroundWindow() != snapshot.Window && !Surface.SetForegroundWindow(snapshot.Window)) { Notify("Return to the editor and try again."); return; }
-                await Task.Delay(170);
+                // The non-activating hover pill never needs to reclaim focus.
+                if (Surface.GetForegroundWindow() != snapshot.Window && (quick || !Surface.SetForegroundWindow(snapshot.Window))) { Notify("Return to the editor and try again."); return; }
+                if (!quick) await Task.Delay(170);
                 if (disposed) return;
                 status = await Uia(() => surface.Apply(snapshot, decision.Start, decision.Length, decision.Replacement, prefs.Applications.Excluded), default);
                 if (status != "Verified") Notify(status);

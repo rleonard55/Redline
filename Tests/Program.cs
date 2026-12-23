@@ -39,6 +39,7 @@ if (args is ["large-editor"]) return ResourceProbe.Start(true, large:true);
 if (args is ["large"]) return await ResourceProbe.Large();
 if (args is ["editor"] or ["ui"] or ["idle"]) return DesktopProbe.Run(args[0]);
 if (args is ["apply"]) return await DesktopProbe.VerifyEditor();
+if (args is ["browser-apply"]) return await BrowserProbe.Run();
 int fail = 0;
 void Test(bool passed, string name)
 {

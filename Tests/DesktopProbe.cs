@@ -118,7 +118,12 @@ static class DesktopProbe
             if (surface.Capture(["Tests.exe"]) != null) return 1;
             snap = surface.Capture([])!;
             string stale = await surface.Apply(snap with { Caret = 0 }, 10, 2, "are", []);
-            if (!stale.Contains("changed")) return 1;
+            if (!stale.Contains("caret or selection changed")) return 1;
+            string edited = await surface.Apply(snap with { Text = "The files be ready." }, 10, 2, "are", []);
+            if (!edited.Contains("text changed")) return 1;
+            string blocked = await surface.Apply(snap, 10, 2, "are", ["Tests.exe"]);
+            if (blocked == "Verified" || surface.Capture([]) != snap) return 1;
+            Console.WriteLine("Stale caret, changed text and excluded editor left the fixture unchanged");
             string status = await surface.Apply(snap, 10, 2, "are", []);
             Console.WriteLine("Synthetic apply " + status);
             await Task.Delay(350);

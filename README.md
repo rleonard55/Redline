@@ -9,6 +9,7 @@ Local C# desktop assistant built with .NET 10 and WPF. The per-user **offline MS
 ## Use
 
 - Hold the pointer over an underlined word. Click the proposed text in the small pill to apply it, or **⋯** to see all suggestions. Red indicates spelling, blue grammar, purple punctuation and amber optional style advice. The card also names the category.
+- If the editor temporarily reports no selection, Redline waits briefly for the same focused field to confirm the exact range. If it cannot confirm the selection, it sends no replacement. Click in the original field to clear any highlight, wait for fresh suggestions and try again.
 - In the suggestions card use **↑/↓** and **Enter**, click a row or press **1–9**. Italic **(remove)** deletes the flagged span. **←/→** moves between issues. The footer **⋯** shows sentence, paragraph and issue navigation. Click away or press **Esc** to dismiss.
 - **Ctrl+Alt+.** opens suggestions near the caret. Select text within one paragraph for selection review. Use **D** to add a spelling, **I** to ignore in session, **R** to disable a Harper rule, **S** for sentence, **P** or **F** for paragraph and **Esc** to cancel.
 - With the paragraph gutter enabled, a blue bar appears just left of the visible lines of the active paragraph when it has at least two actionable corrections at distinct positions. Hover leaves the editor active. Click the bar to recheck the paragraph and open review with keyboard focus on the first suggested change. **Space** toggles it, **Enter** applies the reviewed changes and **Esc** cancels. Use the shortcut if the editor provides insufficient margin or no reliable geometry.
@@ -38,6 +39,7 @@ dotnet run --project Tests -c Release
 dotnet run --project Tests -c Release -- ui
 dotnet run --project Tests -c Release -- themes
 dotnet run --project Tests -c Release -- apply
+dotnet run --project Tests -c Release -- popups
 dotnet run --project Tests -c Release -- worker-idle
 dotnet run --project Tests -c Release -- worker-away
 dotnet run --project Tests -c Release -- large
@@ -50,6 +52,8 @@ dotnet run --project Tests -c Release -- gutter
 ```
 
 The desktop tests temporarily open synthetic windows. The apply harness restricts writes to its own child window. The worker tests take just over two minutes in an editor and about 35 seconds when leaving it. The large-text test opens a disposable WPF editor and measures capture latency and allocations. Use an idle desktop without another tray checking the same editor. The gutter preview uses only synthetic WPF visuals. The live gutter test needs an unlocked, idle desktop and moves the pointer to click its own verified marker, then checks focus, Space and Escape. Build outputs and model files stay under ignored directories. See [validation and upgrade notes](VALIDATION.md).
+
+For the optional browser correction test, run `dotnet run --project Tests -c Release -- browser-apply` on an idle Windows desktop with Chrome installed under Program Files. It opens a local synthetic editor in fresh temporary profiles, briefly takes focus and checks selection recovery, timeout, changed text and a switch to an identical second field. No ChatGPT sign-in is needed.
 
 ## Publishing a release
 

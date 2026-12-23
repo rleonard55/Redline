@@ -47,7 +47,7 @@ Get-Content -Raw artifacts/harper.txt|Add-Content $notices -Encoding utf8
 function New-Package([string]$variant){
     dotnet build installer/Redline.wixproj -c Release --no-incremental "-p:IntermediateOutputPath=obj/Release$variant/" "-p:Variant=$variant" -o $dir @extra
     Confirm-Result
-    $msi=Join-Path $dir "Redline-2.0.5-x64$variant.msi"
+    $msi=Join-Path $dir "Redline-2.0.6-x64$variant.msi"
     (Get-FileHash $msi).Hash|Set-Content "$msi.sha256" -Encoding ascii
 }
 if(!$OfflineOnly){New-Package ''}
